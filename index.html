@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>فحص تذاكر</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 20px;
+      direction: rtl;
+    }
+    .container { max-width: 400px; margin: 0 auto; }
+    button {
+      padding: 12px 24px;
+      font-size: 16px;
+      margin: 8px;
+      cursor: pointer;
+      width: 200px;
+    }
+    input {
+      padding: 10px;
+      font-size: 16px;
+      width: 200px;
+      margin: 8px;
+    }
+    #reader {
+      width: 300px;
+      margin: 20px auto;
+      border: 2px solid #2B2BD4;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    #result {
+      margin-top: 20px;
+      font-size: 20px;
+      font-weight: bold;
+    }
+    .used { color: red; }
+    .success { color: green; }
+    .notfound { color: red; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2>فحص تذكرة الدخول</h2>
+
+    <!-- واجهة الاختيار الأولية -->
+    <div id="menu">
+      <button onclick="startCamera()">📷 مسح QR بالكاميرا</button>
+      <br>
+      <button onclick="showManual()">⌨️ إدخال يدوي</button>
+    </div>
+
+    <!-- منطقة الكاميرا (مخفية في البداية) -->
+    <div id="cameraSection" class="hidden">
+      <div id="reader"></div>
+      <button onclick="stopCamera()">⏹️ إيقاف الكاميرا</button>
+    </div>
+
+    <!-- منطقة الإدخال اليدوي (مخفية في البداية) -->
+    <div id="manualSection" class="hidden">
+      <input type="text" id="manualId" placeholder="أدخل رقم التذكرة">
+      <br>
+      <button onclick="checkManual()">فحص</button>
+      <br>
+      <button onclick="goBack()">↩️ رجوع</button>
+    </div>
+
+    <div id="result"></div>
+  </div>
+
+  <script>
+    // ⚠️ غير الرابط ده بالرابط الحقيقي لـ Web App من Google Apps Script
+    const API_URL = "https://script.google.com/macros/s/AKfycbyJCGYvtzNbPGvXo_IiAFrwApACBzlrt0kTqHqfw-_Knqetk4fsS1MVkP5-GS1jzN70/exec";
+
+    let html5QrCode;
+    let scanningActive = false;
+
+    // بدائل عرض الأقسام
+    const menuDiv = document.getElementById('menu');
+    const cameraDiv = document.getElementById('cameraSection');
+    const manualDiv = document.getElementById('manualSection');
+    const resultDiv = document.getElementById('result');
+
+    // بدء تشغيل الكاميرا
+    function startCamera() {
+      menuDiv.classList.add('hidden');
+      cameraDiv.classList.remove('hidden');
+      resultDiv.innerHTML = '';
+      scanningActive = true;
+
+      html5QrCode = new Html5Qrcode("reader");
+      html5QrCode.start(
+        { facingMode: "environment" }, // الكاميرا الخلفية
+        { fps: 10, qrbox: { width: 250, height: 250 } },
+        onScanSuccess,
+        onScanFailure
+      ).catch(err => {
+        resultDiv.innerHTML = "❌ تعذر تشغيل الكاميرا. تأكد من السماح بالوصول.";
+        cameraDiv.classList.add('hidden');
+        menuDiv.classList.remove('hidden');
+      });
+    }
+
+    // نجاح المسح
+    function onScanSuccess(decodedText) {
+      if (!scanningActive) return;
+      let id = decodedText;
+      if (decodedText.includes('?id=')) {
+        id = new URL(decodedText).searchParams.get('id');
+      }
+      // أوقف الكاميرا فوراً بعد قراءة ناجحة
+      stopCamera();
+      checkId(id);
+    }
+
+    // فشل المسح (نتجاهل)
+    function onScanFailure(error) {
+      // silent
+    }
+
+    // إيقاف الكاميرا والعودة للقائمة
+    function stopCamera() {
+      if (html5QrCode) {
+        html5QrCode.stop().then(() => {
+          scanningActive = false;
+        }).catch(console.error);
+      }
+      cameraDiv.classList.add('hidden');
+      // تنظيف منطقة القارئ
+      document.getElementById('reader').innerHTML = '';
+      menuDiv.classList.remove('hidden');
+    }
+
+    // عرض الإدخال اليدوي
+    function showManual() {
+      menuDiv.classList.add('hidden');
+      manualDiv.classList.remove('hidden');
+      resultDiv.innerHTML = '';
+      document.getElementById('manualId').value = '';
+    }
+
+    // الرجوع من الإدخال اليدوي
+    function goBack() {
+      manualDiv.classList.add('hidden');
+      menuDiv.classList.remove('hidden');
+    }
+
+    // فحص الـ ID المُدخل يدوياً
+    function checkManual() {
+      const id = document.getElementById('manualId').value.trim();
+      if (id) {
+        checkId(id);
+        // بعد الفحص، نرجع للقائمة تلقائياً
+        goBack();
+      }
+    }
+
+    // دالة فحص الـ ID عبر API
+    async function checkId(id) {
+      resultDiv.innerText = "جاري الفحص...";
+      try {
+        const response = await fetch(`${API_URL}?id=${encodeURIComponent(id)}&format=json`);
+        const data = await response.json();
+
+        if (data.status === "success") {
+          resultDiv.innerHTML = `✅ تم تأكيد الدخول<br><small>${data.name || ''}</small>`;
+          resultDiv.className = "success";
+        } else if (data.status === "used") {
+          resultDiv.innerHTML = `❌ التذكرة مستخدمة بالفعل<br><small>${data.name || ''}</small>`;
+          resultDiv.className = "used";
+        } else {
+          resultDiv.innerHTML = "❌ التذكرة غير موجودة";
+          resultDiv.className = "notfound";
+        }
+      } catch (error) {
+        resultDiv.innerHTML = "حدث خطأ في الاتصال بالخادم.";
+      }
+    }
+  </script>
+</body>
+</html>
